@@ -17,6 +17,14 @@ import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderUser } from '../types';
 import { BikeIcon } from '../components/Icons';
 
+function normalizeIndianPhoneInput(raw: string) {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length >= 14 && digits.startsWith('0091')) digits = digits.slice(4);
+  else if (digits.length >= 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length >= 11 && digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 10);
+}
+
 interface Props {
   onSuccess: (user: RiderUser, token: string) => void;
 }
@@ -46,19 +54,21 @@ export function LoginScreen({ onSuccess }: Props) {
   }, [cooldown]);
 
   const handleApplyStoreCode = async () => {
+    setError('');
     const clean = storeCode.trim().toLowerCase();
-    if (!clean) return;
     setCodeLoading(true);
     try {
-      const res = await apiRequest(`/branding/public?tenant=${encodeURIComponent(clean)}`, {
-        skipAuth: true,
-      });
+      const path = clean
+        ? `/branding/public?tenant=${encodeURIComponent(clean)}`
+        : '/branding/public';
+      const res = await apiRequest(path, { skipAuth: true });
       if (res.data?.branding) {
         setBranding(res.data.branding);
+        setStoreCode(res.data.branding.brandSlug || '');
         setShowCodeBox(false);
       }
     } catch {
-      setError('Store code not found.');
+      setError('Store code not found. Clear box to reset default branding.');
     } finally {
       setCodeLoading(false);
     }
@@ -66,8 +76,8 @@ export function LoginScreen({ onSuccess }: Props) {
 
   const handleSendOtp = async () => {
     setError('');
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10) {
+    const digits = normalizeIndianPhoneInput(phone);
+    if (digits.length !== 10) {
       setError('Enter your registered 10-digit rider phone.');
       return;
     }
@@ -90,7 +100,7 @@ export function LoginScreen({ onSuccess }: Props) {
 
   const handleVerifyOtp = async () => {
     setError('');
-    const digits = phone.replace(/\D/g, '');
+    const digits = normalizeIndianPhoneInput(phone);
     if (otp.replace(/\D/g, '').length !== 6) {
       setError('Enter the 6-digit OTP received via SMS.');
       return;
@@ -113,8 +123,8 @@ export function LoginScreen({ onSuccess }: Props) {
 
   const handlePasswordLogin = async () => {
     setError('');
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10 || password.length < 6) {
+    const digits = normalizeIndianPhoneInput(phone);
+    if (digits.length !== 10 || password.length < 6) {
       setError('Enter your registered 10-digit rider phone and password.');
       return;
     }
@@ -218,11 +228,11 @@ export function LoginScreen({ onSuccess }: Props) {
           <TextInput
             value={phone}
             editable={mode === 'PASSWORD' || !otpSent}
-            onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))}
+            onChangeText={(t) => setPhone(normalizeIndianPhoneInput(t))}
             placeholder="10-digit mobile number"
             placeholderTextColor="#94A3B8"
             keyboardType="phone-pad"
-            maxLength={10}
+            maxLength={16}
             style={[styles.input, mode === 'OTP' && otpSent && { backgroundColor: '#E2E8F0' }]}
           />
 
@@ -235,6 +245,7 @@ export function LoginScreen({ onSuccess }: Props) {
                     <Pressable
                       onPress={() => {
                         setOtpSent(false);
+                        setCooldown(0);
                         setOtp('');
                         setError('');
                       }}

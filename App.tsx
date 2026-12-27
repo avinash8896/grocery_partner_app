@@ -6,6 +6,7 @@ import {
   apiRequest,
   clearCachedBranding,
   clearSession,
+  getRefreshToken,
   loadCachedBranding,
   loadSession,
   saveCachedBranding,
@@ -51,26 +52,37 @@ function RiderApp() {
           if (s.user.branding) setBrandingState({ ...DEFAULT_BRANDING, ...s.user.branding });
         }
       })
+      .catch(() => {})
       .finally(() => setBooting(false));
   }, []);
 
   useEffect(() => {
     if (!token) return undefined;
+    let alive = true;
     connectRiderSocket(
       token,
-      () => setSignal((n) => n + 1),
+      () => {
+        if (alive) setSignal((n) => n + 1);
+      },
       () => {
         apiRequest('/branding/me')
-          .then((res) => setBranding(res.data?.branding))
+          .then((res) => {
+            if (alive) setBranding(res.data?.branding);
+          })
           .catch(() => {});
       }
     );
-    return () => disconnectRiderSocket();
+    return () => {
+      alive = false;
+      disconnectRiderSocket();
+    };
   }, [token, setBranding]);
 
   useEffect(() => {
     setOnSessionExpired(() => {
       disconnectRiderSocket();
+      clearCachedBranding().catch(() => {});
+      setBrandingState(DEFAULT_BRANDING);
       setUser(null);
       setToken(null);
       setTab('DELIVERIES');
@@ -79,8 +91,12 @@ function RiderApp() {
   }, []);
 
   const handleLogout = async () => {
+    const refreshToken = getRefreshToken();
     try {
-      await apiRequest('/mobile/auth/logout', { method: 'POST', body: {} });
+      await apiRequest('/mobile/auth/logout', {
+        method: 'POST',
+        body: refreshToken ? { refreshToken } : {},
+      });
     } catch {
       // ignore
     }

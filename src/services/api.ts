@@ -22,9 +22,22 @@ export function getAccessToken() {
   return accessMem;
 }
 
+export function getRefreshToken() {
+  return refreshMem;
+}
+
+function safeJsonParse<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function loadCachedBranding() {
   const raw = await AsyncStorage.getItem(KEYS.branding);
-  return raw ? JSON.parse(raw) : null;
+  return safeJsonParse<any>(raw, null);
 }
 
 export async function saveCachedBranding(branding: unknown) {
@@ -44,7 +57,7 @@ export async function loadSession() {
   ]);
   accessMem = at;
   refreshMem = rt;
-  return { accessToken: at, user: userRaw ? JSON.parse(userRaw) : null };
+  return { accessToken: at, user: safeJsonParse<any>(userRaw, null) };
 }
 
 export async function saveSession({
@@ -107,17 +120,24 @@ async function tryRefresh(): Promise<string | null> {
       body: JSON.stringify({ refreshToken: rt }),
     })
       .then(async (res) => {
-        if (!res.ok) throw new Error('refresh_failed');
-        const json = await res.json();
-        if (startEpoch !== authEpoch) return null;
+        if (res.status === 401 || res.status === 403) {
+          if (startEpoch === authEpoch) {
+            await clearSession();
+            sessionExpiredHandler?.();
+          }
+          return null;
+        }
+        if (!res.ok) {
+          // Transient server failure (5xx/429) — keep session intact so user can retry.
+          return null;
+        }
+        const json = await res.json().catch(() => null);
+        if (!json?.data?.accessToken || startEpoch !== authEpoch) return null;
         await saveSession(json.data);
         return json.data.accessToken as string;
       })
-      .catch(async () => {
-        if (startEpoch === authEpoch) {
-          await clearSession();
-          sessionExpiredHandler?.();
-        }
+      .catch(() => {
+        // Network timeout / offline — never log the user out on transient errors.
         return null;
       })
       .finally(() => {

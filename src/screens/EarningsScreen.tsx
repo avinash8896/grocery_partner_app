@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { apiRequest } from '../services/api';
 import { useBranding } from '../context/BrandingContext';
 import { COLORS, SHADOW, getRiderTheme } from '../theme';
@@ -85,8 +85,16 @@ export function EarningsScreen({ refreshSignal }: { refreshSignal: number }) {
           </Text>
 
           {error ? (
-            <View style={[styles.empty, SHADOW.card]}>
-              <Text style={[styles.emptyTxt, { color: COLORS.danger, fontWeight: '700' }]}>{error}</Text>
+            <View style={[styles.empty, SHADOW.card, { gap: 10 }]}>
+              <Text style={[styles.emptyTxt, { color: COLORS.danger, fontWeight: '700', textAlign: 'center' }]}>
+                {error}
+              </Text>
+              <Pressable
+                onPress={() => load(true)}
+                style={{ backgroundColor: rTheme.primary, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 }}
+              >
+                <Text style={{ color: rTheme.onPrimary, fontWeight: '800', fontSize: 12.5 }}>Retry</Text>
+              </Pressable>
             </View>
           ) : completed.length === 0 ? (
             <View style={[styles.empty, SHADOW.card]}>

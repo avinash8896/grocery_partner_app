@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -27,6 +29,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
   const [orders, setOrders] = useState<RiderOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [otpOrder, setOtpOrder] = useState<RiderOrder | null>(null);
@@ -37,6 +40,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
   const loadAll = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    setLoadError('');
     try {
       const [dRes, oRes] = await Promise.all([
         apiRequest('/driver-app/dashboard'),
@@ -46,7 +50,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
       if (dRes.data?.branding) setBranding(dRes.data.branding);
       setOrders(oRes.data || []);
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Could not load deliveries.');
+      setLoadError(err.message || 'Could not load deliveries.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -139,10 +143,12 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
           </View>
 
           <Pressable
+            disabled={togglingOnline || !dashboard}
             onPress={toggleOnline}
             style={[
               styles.statusPill,
               { backgroundColor: online ? rTheme.primary : '#475569' },
+              (togglingOnline || !dashboard) && { opacity: 0.65 },
             ]}
           >
             <View style={[styles.statusDot, { backgroundColor: online ? rTheme.onPrimary : '#CBD5E1' }]} />
@@ -178,7 +184,19 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
         >
           <Text style={styles.sectionTitle}>Assigned Deliveries ({orders.length})</Text>
 
-          {orders.length === 0 ? (
+          {loadError ? (
+            <View style={[styles.errBanner, SHADOW.card]}>
+              <Text style={styles.errBannerText}>{loadError}</Text>
+              <Pressable
+                onPress={() => loadAll(true)}
+                style={[styles.retryBtn, { backgroundColor: rTheme.primary }]}
+              >
+                <Text style={[styles.retryBtnText, { color: rTheme.onPrimary }]}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {orders.length === 0 && !loadError ? (
             <View style={[styles.emptyCard, SHADOW.card]}>
               <BikeIcon size={40} color={online ? COLORS.emeraldDark : '#94A3B8'} />
               <Text style={styles.emptyTitle}>
@@ -357,59 +375,64 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
           }
         }}
       >
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => {
-            if (!submittingOtp) {
-              setOtpOrder(null);
-              setOtpValue('');
-            }
-          }}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
         >
-          <Pressable style={styles.modalCard} onPress={() => {}}>
-            <Text style={styles.modalTitle}>Complete Delivery</Text>
-            <Text style={styles.modalSub}>
-              Collect <Text style={{ fontWeight: '900' }}>₹{otpOrder?.codToCollectRupees}</Text> cash from{' '}
-              {otpOrder?.customer.name}, then enter their 4-digit OTP.
-            </Text>
-
-            <TextInput
-              value={otpValue}
-              onChangeText={(t) => setOtpValue(t.replace(/\D/g, '').slice(0, 4))}
-              placeholder="0000"
-              placeholderTextColor="#CBD5E1"
-              keyboardType="number-pad"
-              maxLength={4}
-              autoFocus
-              style={[
-                styles.otpInput,
-                { borderColor: rTheme.primary, backgroundColor: rTheme.primarySoft },
-              ]}
-            />
-
-            <Pressable
-              disabled={submittingOtp}
-              onPress={verifyOtpAndDeliver}
-              style={[styles.ctaBtn, { backgroundColor: rTheme.primary }]}
-            >
-              {submittingOtp ? (
-                <ActivityIndicator color={rTheme.onPrimary} />
-              ) : (
-                <Text style={[styles.ctaTxt, { color: rTheme.onPrimary }]}>CONFIRM CASH &amp; DELIVER</Text>
-              )}
-            </Pressable>
-            <Pressable
-              disabled={submittingOtp}
-              onPress={() => {
+          <Pressable
+            style={styles.backdrop}
+            onPress={() => {
+              if (!submittingOtp) {
                 setOtpOrder(null);
                 setOtpValue('');
-              }}
-              style={styles.cancelModalBtn}
-            >
-              <Text style={styles.cancelModalTxt}>Cancel</Text>
+              }
+            }}
+          >
+            <Pressable style={styles.modalCard} onPress={() => {}}>
+              <Text style={styles.modalTitle}>Complete Delivery</Text>
+              <Text style={styles.modalSub}>
+                Collect <Text style={{ fontWeight: '900' }}>₹{otpOrder?.codToCollectRupees}</Text> cash from{' '}
+                {otpOrder?.customer.name}, then enter their 4-digit OTP.
+              </Text>
+
+              <TextInput
+                value={otpValue}
+                onChangeText={(t) => setOtpValue(t.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                placeholderTextColor="#CBD5E1"
+                keyboardType="number-pad"
+                maxLength={4}
+                autoFocus
+                style={[
+                  styles.otpInput,
+                  { borderColor: rTheme.primary, backgroundColor: rTheme.primarySoft },
+                ]}
+              />
+
+              <Pressable
+                disabled={submittingOtp}
+                onPress={verifyOtpAndDeliver}
+                style={[styles.ctaBtn, { backgroundColor: rTheme.primary }]}
+              >
+                {submittingOtp ? (
+                  <ActivityIndicator color={rTheme.onPrimary} />
+                ) : (
+                  <Text style={[styles.ctaTxt, { color: rTheme.onPrimary }]}>CONFIRM CASH &amp; DELIVER</Text>
+                )}
+              </Pressable>
+              <Pressable
+                disabled={submittingOtp}
+                onPress={() => {
+                  setOtpOrder(null);
+                  setOtpValue('');
+                }}
+                style={styles.cancelModalBtn}
+              >
+                <Text style={styles.cancelModalTxt}>Cancel</Text>
+              </Pressable>
             </Pressable>
           </Pressable>
-        </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -472,6 +495,20 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { padding: 14, gap: 12, paddingBottom: 30 },
   sectionTitle: { fontSize: 15, fontWeight: '900', color: COLORS.ink, marginHorizontal: 2 },
+  errBanner: {
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECACA',
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  errBannerText: { flex: 1, fontSize: 13, fontWeight: '600', color: COLORS.danger },
+  retryBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
+  retryBtnText: { fontSize: 12.5, fontWeight: '800' },
   emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
