@@ -5,11 +5,36 @@ const KEYS = {
   accessToken: 'gb_rider_access',
   refreshToken: 'gb_rider_refresh',
   user: 'gb_rider_user',
+  branding: 'gb_rider_branding',
 };
 
 let accessMem: string | null = null;
 let refreshMem: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
+let authEpoch = 0;
+let sessionExpiredHandler: (() => void) | null = null;
+
+export function setOnSessionExpired(handler: (() => void) | null) {
+  sessionExpiredHandler = handler;
+}
+
+export function getAccessToken() {
+  return accessMem;
+}
+
+export async function loadCachedBranding() {
+  const raw = await AsyncStorage.getItem(KEYS.branding);
+  return raw ? JSON.parse(raw) : null;
+}
+
+export async function saveCachedBranding(branding: unknown) {
+  if (!branding) return;
+  await AsyncStorage.setItem(KEYS.branding, JSON.stringify(branding));
+}
+
+export async function clearCachedBranding() {
+  await AsyncStorage.removeItem(KEYS.branding);
+}
 
 export async function loadSession() {
   const [at, rt, userRaw] = await Promise.all([
@@ -33,35 +58,66 @@ export async function saveSession({
 }) {
   accessMem = accessToken;
   refreshMem = refreshToken;
-  await Promise.all([
+  const writes: Promise<void>[] = [
     AsyncStorage.setItem(KEYS.accessToken, accessToken),
     AsyncStorage.setItem(KEYS.refreshToken, refreshToken),
     AsyncStorage.setItem(KEYS.user, JSON.stringify(user)),
-  ]);
+  ];
+  const maybeBranding = (user as { branding?: unknown } | null)?.branding;
+  if (maybeBranding) {
+    writes.push(AsyncStorage.setItem(KEYS.branding, JSON.stringify(maybeBranding)));
+  }
+  await Promise.all(writes);
 }
 
 export async function clearSession() {
+  authEpoch += 1;
   accessMem = null;
   refreshMem = null;
-  await AsyncStorage.multiRemove([KEYS.accessToken, KEYS.refreshToken, KEYS.user]);
+  await Promise.all([
+    AsyncStorage.removeItem(KEYS.accessToken),
+    AsyncStorage.removeItem(KEYS.refreshToken),
+    AsyncStorage.removeItem(KEYS.user),
+  ]);
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Network timeout. Check your internet connection.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function tryRefresh(): Promise<string | null> {
   if (!refreshMem) return null;
   if (!refreshPromise) {
-    refreshPromise = fetch(`${API_BASE_URL}/mobile/auth/refresh`, {
+    const startEpoch = authEpoch;
+    const rt = refreshMem;
+    refreshPromise = fetchWithTimeout(`${API_BASE_URL}/mobile/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: refreshMem }),
+      body: JSON.stringify({ refreshToken: rt }),
     })
       .then(async (res) => {
         if (!res.ok) throw new Error('refresh_failed');
         const json = await res.json();
+        if (startEpoch !== authEpoch) return null;
         await saveSession(json.data);
         return json.data.accessToken as string;
       })
       .catch(async () => {
-        await clearSession();
+        if (startEpoch === authEpoch) {
+          await clearSession();
+          sessionExpiredHandler?.();
+        }
         return null;
       })
       .finally(() => {
@@ -73,17 +129,21 @@ async function tryRefresh(): Promise<string | null> {
 
 export async function apiRequest(
   path: string,
-  options: { method?: string; body?: unknown; skipAuth?: boolean } = {},
+  options: { method?: string; body?: unknown; skipAuth?: boolean; timeoutMs?: number } = {},
   _retry = false
 ): Promise<any> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (!options.skipAuth && accessMem) headers.Authorization = `Bearer ${accessMem}`;
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}${path}`,
+    {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    },
+    options.timeoutMs ?? 15000
+  );
 
   if (res.status === 401 && !options.skipAuth && !_retry) {
     const token = await tryRefresh();

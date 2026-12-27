@@ -1,11 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { apiRequest, clearSession, loadSession } from './src/services/api';
+import {
+  apiRequest,
+  clearCachedBranding,
+  clearSession,
+  loadCachedBranding,
+  loadSession,
+  saveCachedBranding,
+  setOnSessionExpired,
+} from './src/services/api';
 import { connectRiderSocket, disconnectRiderSocket } from './src/services/socket';
-import { COLORS } from './src/theme';
-import { RiderUser } from './src/types';
+import { BrandingProvider } from './src/context/BrandingContext';
+import { ErrorBoundary } from './src/components/ErrorBoundary';
+import { COLORS, DEFAULT_BRANDING, getRiderTheme } from './src/theme';
+import { BrandingConfig, RiderUser } from './src/types';
 import { BikeIcon, UserIcon, WalletIcon } from './src/components/Icons';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { DeliveriesScreen } from './src/screens/DeliveriesScreen';
@@ -20,13 +30,25 @@ function RiderApp() {
   const [token, setToken] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('DELIVERIES');
   const [signal, setSignal] = useState(0);
+  const [branding, setBrandingState] = useState<BrandingConfig>(DEFAULT_BRANDING);
+
+  const setBranding = useCallback((next: BrandingConfig | null | undefined) => {
+    if (!next) return;
+    const merged: BrandingConfig = { ...DEFAULT_BRANDING, ...next };
+    setBrandingState(merged);
+    saveCachedBranding(merged).catch(() => {});
+  }, []);
+
+  const rTheme = getRiderTheme(branding);
 
   useEffect(() => {
-    loadSession()
-      .then((s) => {
+    Promise.all([loadSession(), loadCachedBranding()])
+      .then(([s, cachedBranding]) => {
+        if (cachedBranding) setBrandingState({ ...DEFAULT_BRANDING, ...cachedBranding });
         if (s.user && s.accessToken) {
           setUser(s.user);
           setToken(s.accessToken);
+          if (s.user.branding) setBrandingState({ ...DEFAULT_BRANDING, ...s.user.branding });
         }
       })
       .finally(() => setBooting(false));
@@ -34,9 +56,27 @@ function RiderApp() {
 
   useEffect(() => {
     if (!token) return undefined;
-    connectRiderSocket(token, () => setSignal((n) => n + 1));
+    connectRiderSocket(
+      token,
+      () => setSignal((n) => n + 1),
+      () => {
+        apiRequest('/branding/me')
+          .then((res) => setBranding(res.data?.branding))
+          .catch(() => {});
+      }
+    );
     return () => disconnectRiderSocket();
-  }, [token]);
+  }, [token, setBranding]);
+
+  useEffect(() => {
+    setOnSessionExpired(() => {
+      disconnectRiderSocket();
+      setUser(null);
+      setToken(null);
+      setTab('DELIVERIES');
+    });
+    return () => setOnSessionExpired(null);
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -46,6 +86,8 @@ function RiderApp() {
     }
     disconnectRiderSocket();
     await clearSession();
+    await clearCachedBranding();
+    setBrandingState(DEFAULT_BRANDING);
     setUser(null);
     setToken(null);
     setTab('DELIVERIES');
@@ -53,65 +95,78 @@ function RiderApp() {
 
   if (booting) {
     return (
-      <View style={styles.boot}>
-        <ActivityIndicator size="large" color={COLORS.emerald} />
+      <View style={[styles.boot, { backgroundColor: rTheme.headerBg }]}>
+        <ActivityIndicator size="large" color={rTheme.primary} />
       </View>
     );
   }
 
   if (!user) {
     return (
-      <SafeAreaView style={styles.darkSafe} edges={['top', 'bottom']}>
-        <StatusBar barStyle="light-content" backgroundColor={COLORS.navy} />
-        <LoginScreen
-          onSuccess={(u, at) => {
-            setUser(u);
-            setToken(at);
-          }}
-        />
-      </SafeAreaView>
+      <BrandingProvider value={{ branding, setBranding }}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: rTheme.headerBg }} edges={['top', 'bottom']}>
+          <StatusBar
+            barStyle={rTheme.onHeader === '#FFFFFF' ? 'light-content' : 'dark-content'}
+          />
+          <LoginScreen
+            onSuccess={(u, at) => {
+              if (u.branding) setBranding(u.branding);
+              setUser(u);
+              setToken(at);
+            }}
+          />
+        </SafeAreaView>
+      </BrandingProvider>
     );
   }
 
   return (
-    <SafeAreaView style={styles.darkSafe} edges={['top', 'bottom']}>
-      <StatusBar barStyle="light-content" backgroundColor={COLORS.navy} />
-      <View style={styles.body}>
-        {tab === 'DELIVERIES' ? (
-          <DeliveriesScreen refreshSignal={signal} />
-        ) : tab === 'EARNINGS' ? (
-          <EarningsScreen refreshSignal={signal} />
-        ) : (
-          <ProfileScreen user={user} onLogout={handleLogout} />
-        )}
-      </View>
+    <BrandingProvider value={{ branding, setBranding }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: rTheme.headerBg }} edges={['top', 'bottom']}>
+        <StatusBar
+          barStyle={rTheme.onHeader === '#FFFFFF' ? 'light-content' : 'dark-content'}
+        />
+        <View style={styles.body}>
+          {tab === 'DELIVERIES' ? (
+            <DeliveriesScreen refreshSignal={signal} />
+          ) : tab === 'EARNINGS' ? (
+            <EarningsScreen refreshSignal={signal} />
+          ) : (
+            <ProfileScreen user={user} onLogout={handleLogout} />
+          )}
+        </View>
 
-      <View style={styles.tabBar}>
-        {[
-          { id: 'DELIVERIES' as Tab, label: 'Deliveries', Icon: BikeIcon },
-          { id: 'EARNINGS' as Tab, label: 'Earnings', Icon: WalletIcon },
-          { id: 'PROFILE' as Tab, label: 'Profile', Icon: UserIcon },
-        ].map(({ id, label, Icon }) => {
-          const active = tab === id;
-          return (
-            <Pressable key={id} onPress={() => setTab(id)} style={styles.tabItem}>
-              <Icon color={active ? COLORS.emeraldDark : '#64748B'} size={22} />
-              <Text style={[styles.tabLabel, active && { color: COLORS.emeraldDark, fontWeight: '800' }]}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </SafeAreaView>
+        <View style={styles.tabBar}>
+          {[
+            { id: 'DELIVERIES' as Tab, label: 'Deliveries', Icon: BikeIcon },
+            { id: 'EARNINGS' as Tab, label: 'Earnings', Icon: WalletIcon },
+            { id: 'PROFILE' as Tab, label: 'Profile', Icon: UserIcon },
+          ].map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <Pressable key={id} onPress={() => setTab(id)} style={styles.tabItem}>
+                <Icon color={active ? rTheme.primaryDark : '#64748B'} size={22} />
+                <Text
+                  style={[styles.tabLabel, active && { color: rTheme.primaryDark, fontWeight: '800' }]}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </SafeAreaView>
+    </BrandingProvider>
   );
 }
 
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <RiderApp />
-    </SafeAreaProvider>
+    <ErrorBoundary>
+      <SafeAreaProvider>
+        <RiderApp />
+      </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }
 

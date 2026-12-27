@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,7 +12,8 @@ import {
   View,
 } from 'react-native';
 import { apiRequest, saveSession } from '../services/api';
-import { COLORS, SHADOW } from '../theme';
+import { useBranding } from '../context/BrandingContext';
+import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderUser } from '../types';
 import { BikeIcon } from '../components/Icons';
 
@@ -20,13 +22,96 @@ interface Props {
 }
 
 export function LoginScreen({ onSuccess }: Props) {
+  const { branding, setBranding } = useBranding();
+  const rTheme = getRiderTheme(branding);
+  const logoSrc = branding.logoThumbUrl || branding.logoUrl;
+
+  const [mode, setMode] = useState<'OTP' | 'PASSWORD'>('OTP');
   const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showCodeBox, setShowCodeBox] = useState(false);
+  const [storeCode, setStoreCode] = useState(branding.brandSlug || '');
+  const [codeLoading, setCodeLoading] = useState(false);
 
-  const handleLogin = async () => {
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const t = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(t);
+  }, [cooldown]);
+
+  const handleApplyStoreCode = async () => {
+    const clean = storeCode.trim().toLowerCase();
+    if (!clean) return;
+    setCodeLoading(true);
+    try {
+      const res = await apiRequest(`/branding/public?tenant=${encodeURIComponent(clean)}`, {
+        skipAuth: true,
+      });
+      if (res.data?.branding) {
+        setBranding(res.data.branding);
+        setShowCodeBox(false);
+      }
+    } catch {
+      setError('Store code not found.');
+    } finally {
+      setCodeLoading(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    setError('');
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setError('Enter your registered 10-digit rider phone.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiRequest('/mobile/auth/otp/request', {
+        method: 'POST',
+        skipAuth: true,
+        body: { phone: digits, app: 'DRIVER' },
+      });
+      setOtpSent(true);
+      setOtp('');
+      setCooldown(res.data?.cooldownSeconds ?? 60);
+    } catch (err: any) {
+      setError(err.message || 'Could not send OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    setError('');
+    const digits = phone.replace(/\D/g, '');
+    if (otp.replace(/\D/g, '').length !== 6) {
+      setError('Enter the 6-digit OTP received via SMS.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiRequest('/mobile/auth/otp/verify', {
+        method: 'POST',
+        skipAuth: true,
+        body: { phone: digits, otp: otp.trim(), app: 'DRIVER' },
+      });
+      await saveSession(res.data);
+      onSuccess(res.data.user, res.data.accessToken);
+    } catch (err: any) {
+      setError(err.message || 'Invalid or expired OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordLogin = async () => {
     setError('');
     const digits = phone.replace(/\D/g, '');
     if (digits.length < 10 || password.length < 6) {
@@ -52,22 +137,76 @@ export function LoginScreen({ onSuccess }: Props) {
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.root}
+      style={[styles.root, { backgroundColor: rTheme.headerBg }]}
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
-          <View style={styles.badge}>
-            <BikeIcon size={28} color="#10B981" />
-          </View>
-          <Text style={styles.brand}>GramBasket Rider</Text>
-          <Text style={styles.sub}>
-            Delivery Partner App • Pick up village orders, verify OTP, collect COD cash &amp; earn per trip.
+          {logoSrc ? (
+            <View style={styles.logoWrap}>
+              <Image source={{ uri: logoSrc }} style={styles.logoImg} resizeMode="contain" />
+            </View>
+          ) : (
+            <View style={[styles.badge, { borderColor: rTheme.primary }]}>
+              <BikeIcon size={28} color={rTheme.primary} />
+            </View>
+          )}
+          <Text style={[styles.brand, { color: rTheme.onHeader }]}>
+            {branding.brandName || 'GramBasket'} Rider
           </Text>
+          <Text style={[styles.sub, { color: rTheme.headerMuted }]}>
+            {branding.tagline || 'Delivery Partner App'} • Pick up orders, verify OTP, collect COD &amp; earn per trip.
+          </Text>
+          <Pressable onPress={() => setShowCodeBox((v) => !v)} style={styles.codeToggle}>
+            <Text style={[styles.codeToggleTxt, { color: rTheme.onHeader }]}>
+              {showCodeBox ? 'Hide Store Code' : 'Have a Hub / Store Code?'}
+            </Text>
+          </Pressable>
+          {showCodeBox && (
+            <View style={styles.codeRow}>
+              <TextInput
+                value={storeCode}
+                onChangeText={setStoreCode}
+                placeholder="e.g. rampur-fresh"
+                placeholderTextColor="rgba(255,255,255,0.55)"
+                autoCapitalize="none"
+                style={styles.codeInput}
+              />
+              <Pressable
+                onPress={handleApplyStoreCode}
+                disabled={codeLoading}
+                style={[styles.codeBtn, { backgroundColor: rTheme.primary }]}
+              >
+                <Text style={[styles.codeBtnTxt, { color: rTheme.onPrimary }]}>
+                  {codeLoading ? '...' : 'Apply'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </View>
 
         <View style={[styles.card, SHADOW.card]}>
           <Text style={styles.title}>Partner Sign In</Text>
           <Text style={styles.hint}>Log in with the phone number created by your Block Admin.</Text>
+
+          <View style={styles.modeWrap}>
+            {(['OTP', 'PASSWORD'] as const).map((m) => {
+              const active = mode === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => {
+                    setMode(m);
+                    setError('');
+                  }}
+                  style={[styles.modeBtn, active && styles.modeBtnActive]}
+                >
+                  <Text style={[styles.modeTxt, active && styles.modeTxtActive]}>
+                    {m === 'OTP' ? 'SMS OTP' : 'Password'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
 
           {error ? (
             <View style={styles.errBox}>
@@ -78,66 +217,139 @@ export function LoginScreen({ onSuccess }: Props) {
           <Text style={styles.label}>Rider Mobile Number</Text>
           <TextInput
             value={phone}
+            editable={mode === 'PASSWORD' || !otpSent}
             onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))}
             placeholder="10-digit mobile number"
             placeholderTextColor="#94A3B8"
             keyboardType="phone-pad"
             maxLength={10}
-            style={styles.input}
+            style={[styles.input, mode === 'OTP' && otpSent && { backgroundColor: '#E2E8F0' }]}
           />
 
-          <Text style={styles.label}>Password</Text>
-          <View style={styles.pwdWrap}>
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Enter password"
-              placeholderTextColor="#94A3B8"
-              secureTextEntry={!showPwd}
-              style={[styles.input, { flex: 1, marginBottom: 0, borderWidth: 0 }]}
-            />
-            <Pressable onPress={() => setShowPwd((p) => !p)} style={styles.showBtn}>
-              <Text style={styles.showTxt}>{showPwd ? 'Hide' : 'Show'}</Text>
-            </Pressable>
-          </View>
+          {mode === 'OTP' ? (
+            <>
+              {otpSent ? (
+                <>
+                  <View style={styles.otpLabelRow}>
+                    <Text style={styles.label}>6-digit SMS OTP</Text>
+                    <Pressable
+                      onPress={() => {
+                        setOtpSent(false);
+                        setOtp('');
+                        setError('');
+                      }}
+                    >
+                      <Text style={[styles.linkTxt, { color: rTheme.primaryDark }]}>Change number</Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    value={otp}
+                    onChangeText={(t) => setOtp(t.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="••••••"
+                    placeholderTextColor="#94A3B8"
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    autoComplete="sms-otp"
+                    maxLength={6}
+                    style={[styles.input, styles.otpInput]}
+                  />
+                </>
+              ) : null}
 
-          <Pressable
-            disabled={loading}
-            onPress={handleLogin}
-            style={[styles.submitBtn, loading && { opacity: 0.7 }]}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.submitTxt}>Start Delivering</Text>
-            )}
-          </Pressable>
+              <Pressable
+                disabled={loading}
+                onPress={otpSent ? handleVerifyOtp : handleSendOtp}
+                style={[
+                  styles.submitBtn,
+                  { backgroundColor: rTheme.primary },
+                  loading && { opacity: 0.7 },
+                ]}
+              >
+                {loading ? (
+                  <ActivityIndicator color={rTheme.onPrimary} />
+                ) : (
+                  <Text style={[styles.submitTxt, { color: rTheme.onPrimary }]}>
+                    {otpSent ? 'Verify & Start Delivering' : 'Send OTP'}
+                  </Text>
+                )}
+              </Pressable>
 
-          <View style={styles.demoBox}>
-            <Text style={styles.demoTitle}>Demo Seeded Rider Logins (tap to fill)</Text>
-            <View style={styles.demoRow}>
+              {otpSent ? (
+                <Pressable
+                  disabled={cooldown > 0 || loading}
+                  onPress={handleSendOtp}
+                  style={styles.resendWrap}
+                >
+                  <Text style={[styles.resendTxt, cooldown > 0 && { opacity: 0.5 }]}>
+                    {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>Password</Text>
+              <View style={styles.pwdWrap}>
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter password"
+                  placeholderTextColor="#94A3B8"
+                  secureTextEntry={!showPwd}
+                  style={[styles.input, { flex: 1, marginBottom: 0, borderWidth: 0 }]}
+                />
+                <Pressable onPress={() => setShowPwd((p) => !p)} style={styles.showBtn}>
+                  <Text style={[styles.showTxt, { color: rTheme.primaryDark }]}>
+                    {showPwd ? 'Hide' : 'Show'}
+                  </Text>
+                </Pressable>
+              </View>
+
               <Pressable
-                onPress={() => {
-                  setPhone('6666666666');
-                  setPassword('ChangeMe@123');
-                }}
-                style={styles.demoChip}
+                disabled={loading}
+                onPress={handlePasswordLogin}
+                style={[
+                  styles.submitBtn,
+                  { backgroundColor: rTheme.primary },
+                  loading && { opacity: 0.7 },
+                ]}
               >
-                <Text style={styles.demoName}>Ramesh (Bike)</Text>
-                <Text style={styles.demoPhone}>6666666666</Text>
+                {loading ? (
+                  <ActivityIndicator color={rTheme.onPrimary} />
+                ) : (
+                  <Text style={[styles.submitTxt, { color: rTheme.onPrimary }]}>Start Delivering</Text>
+                )}
               </Pressable>
-              <Pressable
-                onPress={() => {
-                  setPhone('6666666602');
-                  setPassword('ChangeMe@123');
-                }}
-                style={styles.demoChip}
-              >
-                <Text style={styles.demoName}>Sonu (EV)</Text>
-                <Text style={styles.demoPhone}>6666666602</Text>
-              </Pressable>
+            </>
+          )}
+
+          {__DEV__ ? (
+            <View style={styles.demoBox}>
+              <Text style={styles.demoTitle}>Demo Seeded Rider Logins (dev only)</Text>
+              <View style={styles.demoRow}>
+                <Pressable
+                  onPress={() => {
+                    setPhone('6666666666');
+                    setPassword('ChangeMe@123');
+                  }}
+                  style={styles.demoChip}
+                >
+                  <Text style={styles.demoName}>Ramesh (Bike)</Text>
+                  <Text style={styles.demoPhone}>6666666666</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setPhone('6666666602');
+                    setPassword('ChangeMe@123');
+                  }}
+                  style={styles.demoChip}
+                >
+                  <Text style={styles.demoName}>Sonu (EV)</Text>
+                  <Text style={styles.demoPhone}>6666666602</Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
+          ) : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -148,19 +360,51 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.navy },
   scroll: { flexGrow: 1, justifyContent: 'space-between' },
   hero: { paddingHorizontal: 22, paddingTop: 54, paddingBottom: 30 },
+  logoWrap: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    padding: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  logoImg: { width: '100%', height: '100%' },
   badge: {
     width: 60,
     height: 60,
     borderRadius: 20,
-    backgroundColor: 'rgba(16,185,129,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(16,185,129,0.4)',
     marginBottom: 14,
   },
   brand: { fontSize: 32, fontWeight: '900', color: '#FFFFFF' },
   sub: { fontSize: 14, color: '#CBD5E1', marginTop: 6, lineHeight: 20 },
+  codeToggle: {
+    alignSelf: 'flex-start',
+    marginTop: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  codeToggleTxt: { fontSize: 12, fontWeight: '700' },
+  codeRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  codeInput: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    paddingHorizontal: 12,
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(0,0,0,0.2)',
+  },
+  codeBtn: { borderRadius: 12, paddingHorizontal: 16, justifyContent: 'center' },
+  codeBtnTxt: { fontSize: 13, fontWeight: '800' },
   card: {
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 30,
@@ -170,7 +414,19 @@ const styles = StyleSheet.create({
     paddingBottom: 38,
   },
   title: { fontSize: 22, fontWeight: '900', color: COLORS.ink },
-  hint: { fontSize: 13, color: COLORS.muted, marginTop: 3, marginBottom: 18 },
+  hint: { fontSize: 13, color: COLORS.muted, marginTop: 3, marginBottom: 14 },
+  modeWrap: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 14,
+    gap: 4,
+  },
+  modeBtn: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
+  modeBtnActive: { backgroundColor: '#FFFFFF', elevation: 1 },
+  modeTxt: { fontSize: 13, fontWeight: '700', color: COLORS.muted },
+  modeTxtActive: { color: COLORS.ink, fontWeight: '800' },
   errBox: {
     backgroundColor: COLORS.dangerSoft,
     padding: 12,
@@ -181,6 +437,8 @@ const styles = StyleSheet.create({
   },
   errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' },
   label: { fontSize: 13, fontWeight: '700', color: COLORS.ink, marginBottom: 6 },
+  otpLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  linkTxt: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
   input: {
     minHeight: 50,
     borderRadius: 14,
@@ -191,6 +449,12 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     marginBottom: 14,
     backgroundColor: '#F8FAFC',
+  },
+  otpInput: {
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 10,
   },
   pwdWrap: {
     flexDirection: 'row',
@@ -211,6 +475,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   submitTxt: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  resendWrap: { alignItems: 'center', paddingTop: 12 },
+  resendTxt: { fontSize: 13, fontWeight: '700', color: COLORS.muted },
   demoBox: {
     marginTop: 22,
     borderRadius: 16,

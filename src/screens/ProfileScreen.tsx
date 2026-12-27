@@ -1,18 +1,36 @@
 import React from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { COLORS, SHADOW } from '../theme';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { openPhoneCall } from '../utils/linking';
+import { useBranding } from '../context/BrandingContext';
+import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderUser } from '../types';
 import { PhoneIcon } from '../components/Icons';
 
 export function ProfileScreen({ user, onLogout }: { user: RiderUser; onLogout: () => void }) {
+  const { branding } = useBranding();
+  const rTheme = getRiderTheme(branding);
+  const logoSrc = branding.logoThumbUrl || branding.logoUrl;
+
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarTxt}>{user.name.charAt(0).toUpperCase()}</Text>
-        </View>
-        <Text style={styles.name}>{user.driver?.fullName || user.name}</Text>
-        <Text style={styles.phone}>+91 {user.phone}</Text>
+      <View style={[styles.header, { backgroundColor: rTheme.headerBg }]}>
+        {logoSrc ? (
+          <View style={styles.logoWrap}>
+            <Image source={{ uri: logoSrc }} style={styles.logoImg} resizeMode="contain" />
+          </View>
+        ) : (
+          <View style={[styles.avatar, { backgroundColor: rTheme.primary }]}>
+            <Text style={[styles.avatarTxt, { color: rTheme.onPrimary }]}>
+              {user.name.charAt(0).toUpperCase()}
+            </Text>
+          </View>
+        )}
+        <Text style={[styles.name, { color: rTheme.onHeader }]}>
+          {user.driver?.fullName || user.name}
+        </Text>
+        <Text style={[styles.phone, { color: rTheme.headerMuted }]}>
+          +91 {user.phone} • {branding.brandName}
+        </Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll}>
@@ -40,7 +58,7 @@ export function ProfileScreen({ user, onLogout }: { user: RiderUser; onLogout: (
           <View style={[styles.card, SHADOW.card]}>
             <Text style={styles.cardTitle}>Block Admin Contact</Text>
             <Pressable
-              onPress={() => Linking.openURL(`tel:${user.zone!.adminPhone}`)}
+              onPress={() => openPhoneCall(user.zone!.adminPhone)}
               style={styles.callAdminBtn}
             >
               <PhoneIcon size={16} color={COLORS.sky} />
@@ -69,16 +87,26 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 26,
     borderBottomRightRadius: 26,
   },
-  avatar: {
+  logoWrap: {
     width: 68,
     height: 68,
-    borderRadius: 24,
-    backgroundColor: COLORS.emeraldDark,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    padding: 8,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
   },
-  avatarTxt: { fontSize: 28, fontWeight: '900', color: '#FFFFFF' },
+  logoImg: { width: '100%', height: '100%' },
+  avatar: {
+    width: 68,
+    height: 68,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  avatarTxt: { fontSize: 28, fontWeight: '900' },
   name: { fontSize: 22, fontWeight: '900', color: '#FFFFFF' },
   phone: { fontSize: 13, color: '#6EE7B7', marginTop: 2, fontWeight: '700' },
   scroll: { padding: 16, gap: 14 },

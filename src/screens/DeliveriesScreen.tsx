@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Linking,
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -13,11 +13,16 @@ import {
   View,
 } from 'react-native';
 import { apiRequest } from '../services/api';
-import { COLORS, SHADOW } from '../theme';
+import { openPhoneCall, openSafeUrl } from '../utils/linking';
+import { useBranding } from '../context/BrandingContext';
+import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderDashboard, RiderOrder } from '../types';
 import { BikeIcon, CheckIcon, MapPinIcon, PhoneIcon } from '../components/Icons';
 
 export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
+  const { branding, setBranding } = useBranding();
+  const rTheme = getRiderTheme(branding);
+  const logoSrc = branding.logoThumbUrl || branding.logoUrl;
   const [dashboard, setDashboard] = useState<RiderDashboard | null>(null);
   const [orders, setOrders] = useState<RiderOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,6 +32,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
   const [otpOrder, setOtpOrder] = useState<RiderOrder | null>(null);
   const [otpValue, setOtpValue] = useState('');
   const [submittingOtp, setSubmittingOtp] = useState(false);
+  const [togglingOnline, setTogglingOnline] = useState(false);
 
   const loadAll = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -37,6 +43,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
         apiRequest('/driver-app/orders?tab=active'),
       ]);
       setDashboard(dRes.data);
+      if (dRes.data?.branding) setBranding(dRes.data.branding);
       setOrders(oRes.data || []);
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not load deliveries.');
@@ -44,14 +51,15 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [setBranding]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll, refreshSignal]);
 
   const toggleOnline = async () => {
-    if (!dashboard) return;
+    if (!dashboard || togglingOnline) return;
+    setTogglingOnline(true);
     const isOnline = dashboard.driver.availability !== 'OFFLINE';
     const next = isOnline ? 'OFFLINE' : 'ONLINE';
     try {
@@ -63,6 +71,8 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
       loadAll(true);
     } catch (err: any) {
       Alert.alert('Cannot Change Status', err.message);
+    } finally {
+      setTogglingOnline(false);
     }
   };
 
@@ -109,25 +119,36 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
 
   return (
     <View style={styles.root}>
-      {/* High-Contrast Dark Header */}
-      <View style={styles.header}>
+      {/* High-Contrast Dynamic Brand Header */}
+      <View style={[styles.header, { backgroundColor: rTheme.headerBg }]}>
         <View style={styles.headerTop}>
-          <View>
-            <Text style={styles.greeting}>Hello, {dashboard?.driver.fullName || 'Rider'}</Text>
-            <Text style={styles.zoneTxt}>
-              {dashboard?.zone?.zoneName || 'Village Zone'} • {dashboard?.driver.vehicleType || 'BIKE'}
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            {logoSrc ? (
+              <View style={styles.headerLogo}>
+                <Image source={{ uri: logoSrc }} style={styles.headerLogoImg} resizeMode="contain" />
+              </View>
+            ) : null}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.greeting, { color: rTheme.onHeader }]} numberOfLines={1}>
+                {dashboard?.driver.fullName || 'Rider'}
+              </Text>
+              <Text style={[styles.zoneTxt, { color: rTheme.headerMuted }]} numberOfLines={1}>
+                {branding.brandName} • {dashboard?.zone?.zoneName || 'Zone'}
+              </Text>
+            </View>
           </View>
 
           <Pressable
             onPress={toggleOnline}
             style={[
               styles.statusPill,
-              { backgroundColor: online ? COLORS.emerald : '#475569' },
+              { backgroundColor: online ? rTheme.primary : '#475569' },
             ]}
           >
-            <View style={[styles.statusDot, { backgroundColor: online ? '#ECFDF5' : '#CBD5E1' }]} />
-            <Text style={styles.statusTxt}>{avail.replaceAll('_', ' ')}</Text>
+            <View style={[styles.statusDot, { backgroundColor: online ? rTheme.onPrimary : '#CBD5E1' }]} />
+            <Text style={[styles.statusTxt, { color: online ? rTheme.onPrimary : '#FFFFFF' }]}>
+              {avail.replaceAll('_', ' ')}
+            </Text>
           </Pressable>
         </View>
 
@@ -148,7 +169,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.emeraldDark} />
+          <ActivityIndicator size="large" color={rTheme.primaryDark} />
         </View>
       ) : (
         <ScrollView
@@ -229,7 +250,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
                     </Text>
                     <View style={styles.stopBtns}>
                       <Pressable
-                        onPress={() => Linking.openURL(`tel:${order.vendor.phone}`)}
+                        onPress={() => openPhoneCall(order.vendor.phone)}
                         style={styles.miniBtn}
                       >
                         <PhoneIcon size={14} color={COLORS.sky} />
@@ -237,7 +258,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
                       </Pressable>
                       {order.vendor.googleMapsUrl ? (
                         <Pressable
-                          onPress={() => Linking.openURL(order.vendor.googleMapsUrl)}
+                          onPress={() => openSafeUrl(order.vendor.googleMapsUrl)}
                           style={styles.miniBtn}
                         >
                           <MapPinIcon size={14} color={COLORS.emeraldDark} />
@@ -260,7 +281,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
                     </Text>
                     <View style={styles.stopBtns}>
                       <Pressable
-                        onPress={() => Linking.openURL(`tel:${order.customer.phone}`)}
+                        onPress={() => openPhoneCall(order.customer.phone)}
                         style={styles.miniBtn}
                       >
                         <PhoneIcon size={14} color={COLORS.sky} />
@@ -268,7 +289,7 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
                       </Pressable>
                       {order.deliveryAddress.googleMapsUrl ? (
                         <Pressable
-                          onPress={() => Linking.openURL(order.deliveryAddress.googleMapsUrl)}
+                          onPress={() => openSafeUrl(order.deliveryAddress.googleMapsUrl)}
                           style={styles.miniBtn}
                         >
                           <MapPinIcon size={14} color={COLORS.emeraldDark} />
@@ -309,10 +330,10 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
                         setOtpOrder(order);
                         setOtpValue('');
                       }}
-                      style={[styles.ctaBtn, { backgroundColor: COLORS.emeraldDark }]}
+                      style={[styles.ctaBtn, { backgroundColor: rTheme.primary }]}
                     >
-                      <CheckIcon size={18} color="#FFFFFF" />
-                      <Text style={styles.ctaTxt}>
+                      <CheckIcon size={18} color={rTheme.onPrimary} />
+                      <Text style={[styles.ctaTxt, { color: rTheme.onPrimary }]}>
                         COLLECT ₹{order.codToCollectRupees} &amp; VERIFY OTP
                       </Text>
                     </Pressable>
@@ -329,9 +350,22 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
         visible={Boolean(otpOrder)}
         transparent
         animationType="slide"
-        onRequestClose={() => setOtpOrder(null)}
+        onRequestClose={() => {
+          if (!submittingOtp) {
+            setOtpOrder(null);
+            setOtpValue('');
+          }
+        }}
       >
-        <Pressable style={styles.backdrop} onPress={() => setOtpOrder(null)}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => {
+            if (!submittingOtp) {
+              setOtpOrder(null);
+              setOtpValue('');
+            }
+          }}
+        >
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <Text style={styles.modalTitle}>Complete Delivery</Text>
             <Text style={styles.modalSub}>
@@ -347,21 +381,31 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
               keyboardType="number-pad"
               maxLength={4}
               autoFocus
-              style={styles.otpInput}
+              style={[
+                styles.otpInput,
+                { borderColor: rTheme.primary, backgroundColor: rTheme.primarySoft },
+              ]}
             />
 
             <Pressable
               disabled={submittingOtp}
               onPress={verifyOtpAndDeliver}
-              style={[styles.ctaBtn, { backgroundColor: COLORS.emeraldDark }]}
+              style={[styles.ctaBtn, { backgroundColor: rTheme.primary }]}
             >
               {submittingOtp ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={rTheme.onPrimary} />
               ) : (
-                <Text style={styles.ctaTxt}>CONFIRM CASH &amp; DELIVER</Text>
+                <Text style={[styles.ctaTxt, { color: rTheme.onPrimary }]}>CONFIRM CASH &amp; DELIVER</Text>
               )}
             </Pressable>
-            <Pressable onPress={() => setOtpOrder(null)} style={styles.cancelModalBtn}>
+            <Pressable
+              disabled={submittingOtp}
+              onPress={() => {
+                setOtpOrder(null);
+                setOtpValue('');
+              }}
+              style={styles.cancelModalBtn}
+            >
               <Text style={styles.cancelModalTxt}>Cancel</Text>
             </Pressable>
           </Pressable>
@@ -382,6 +426,16 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 24,
   },
   headerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  headerLogo: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    padding: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerLogoImg: { width: '100%', height: '100%' },
   greeting: { fontSize: 19, fontWeight: '900', color: '#FFFFFF' },
   zoneTxt: { fontSize: 12, color: '#94A3B8', marginTop: 2 },
   statusPill: {

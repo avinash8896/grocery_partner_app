@@ -1,8 +1,23 @@
+export interface BrandingConfig {
+  brandName: string;
+  tagline: string;
+  logoUrl: string;
+  logoThumbUrl: string;
+  primaryColor: string;
+  foodColor: string;
+  riderHeaderColor: string;
+  scope?: 'platform' | 'zone';
+  isCustom?: boolean;
+  brandSlug?: string;
+  zoneName?: string | null;
+}
+
 export interface RiderUser {
   id: string;
   name: string;
   phone: string;
   role: string;
+  branding?: BrandingConfig;
   zone: {
     id: string;
     zoneName: string;
@@ -26,6 +41,7 @@ export interface RiderUser {
 }
 
 export interface RiderDashboard {
+  branding?: BrandingConfig;
   driver: NonNullable<RiderUser['driver']>;
   activeCount: number;
   today: {

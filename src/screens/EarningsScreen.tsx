@@ -1,30 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { apiRequest } from '../services/api';
-import { COLORS, SHADOW } from '../theme';
+import { useBranding } from '../context/BrandingContext';
+import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderDashboard, RiderOrder } from '../types';
 
 export function EarningsScreen({ refreshSignal }: { refreshSignal: number }) {
+  const { branding, setBranding } = useBranding();
+  const rTheme = getRiderTheme(branding);
   const [dashboard, setDashboard] = useState<RiderDashboard | null>(null);
   const [completed, setCompleted] = useState<RiderOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    setError('');
     try {
       const [dRes, oRes] = await Promise.all([
         apiRequest('/driver-app/dashboard'),
         apiRequest('/driver-app/orders?tab=completed'),
       ]);
       setDashboard(dRes.data);
+      if (dRes.data?.branding) setBranding(dRes.data.branding);
       setCompleted(oRes.data || []);
+    } catch (err: any) {
+      setError(err?.message || 'Could not load earnings.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [setBranding]);
 
   useEffect(() => {
     load();
@@ -32,14 +40,16 @@ export function EarningsScreen({ refreshSignal }: { refreshSignal: number }) {
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Earnings &amp; COD Cash</Text>
-        <Text style={styles.headerSub}>Deposit collected COD cash to your Block Admin</Text>
+      <View style={[styles.header, { backgroundColor: rTheme.headerBg }]}>
+        <Text style={[styles.headerTitle, { color: rTheme.onHeader }]}>Earnings &amp; COD Cash</Text>
+        <Text style={[styles.headerSub, { color: rTheme.headerMuted }]}>
+          {branding.brandName} • Deposit COD cash to your Block Admin
+        </Text>
       </View>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.emeraldDark} />
+          <ActivityIndicator size="large" color={rTheme.primaryDark} />
         </View>
       ) : (
         <ScrollView
@@ -74,7 +84,11 @@ export function EarningsScreen({ refreshSignal }: { refreshSignal: number }) {
             Completed Deliveries ({completed.length})
           </Text>
 
-          {completed.length === 0 ? (
+          {error ? (
+            <View style={[styles.empty, SHADOW.card]}>
+              <Text style={[styles.emptyTxt, { color: COLORS.danger, fontWeight: '700' }]}>{error}</Text>
+            </View>
+          ) : completed.length === 0 ? (
             <View style={[styles.empty, SHADOW.card]}>
               <Text style={styles.emptyTxt}>No completed deliveries yet.</Text>
             </View>
@@ -90,7 +104,7 @@ export function EarningsScreen({ refreshSignal }: { refreshSignal: number }) {
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.rowEarn}>+₹{o.driverPayoutRupees}</Text>
+                  <Text style={[styles.rowEarn, { color: rTheme.primaryDark }]}>+₹{o.driverPayoutRupees}</Text>
                   <Text style={[styles.rowState, { color: o.driverPayoutSettled ? COLORS.emeraldDark : COLORS.amber }]}>
                     {o.driverPayoutSettled ? 'PAID' : 'DUE'}
                   </Text>
