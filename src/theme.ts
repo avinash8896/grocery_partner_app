@@ -1,9 +1,10 @@
 import { BrandingConfig } from './types';
+import { BRAND_NAME } from './config';
 
 const HEX_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 export const DEFAULT_BRANDING: BrandingConfig = {
-  brandName: 'GramBasket',
+  brandName: BRAND_NAME || 'GramBasket',
   tagline: 'Delivery Partner App',
   logoUrl: '',
   logoThumbUrl: '',

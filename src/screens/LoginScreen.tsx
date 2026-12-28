@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { apiRequest, saveSession } from '../services/api';
 import { useBranding } from '../context/BrandingContext';
+import { BRAND_NAME } from '../config';
 import { COLORS, SHADOW, getRiderTheme } from '../theme';
 import { RiderUser } from '../types';
 import { BikeIcon } from '../components/Icons';
@@ -161,7 +162,7 @@ export function LoginScreen({ onSuccess }: Props) {
             </View>
           )}
           <Text style={[styles.brand, { color: rTheme.onHeader }]}>
-            {branding.brandName || 'GramBasket'} Rider
+            {branding.brandName || BRAND_NAME} Rider
           </Text>
           <Text style={[styles.sub, { color: rTheme.headerMuted }]}>
             {branding.tagline || 'Delivery Partner App'} • Pick up orders, verify OTP, collect COD &amp; earn per trip.
