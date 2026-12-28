@@ -110,7 +110,11 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 1500
 }
 
 async function tryRefresh(): Promise<string | null> {
-  if (!refreshMem) return null;
+  if (!refreshMem) {
+    await clearSession();
+    sessionExpiredHandler?.();
+    return null;
+  }
   if (!refreshPromise) {
     const startEpoch = authEpoch;
     const rt = refreshMem;

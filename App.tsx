@@ -92,17 +92,24 @@ function RiderApp() {
 
   const handleLogout = async () => {
     const refreshToken = getRefreshToken();
-    try {
-      await apiRequest('/mobile/auth/logout', {
-        method: 'POST',
-        body: refreshToken ? { refreshToken } : {},
-      });
-    } catch {
-      // ignore
-    }
+    // Fire logout notification without blocking local sign-out on flaky 2G/3G networks
+    apiRequest('/mobile/auth/logout', {
+      method: 'POST',
+      body: refreshToken ? { refreshToken } : {},
+      timeoutMs: 4000,
+    }).catch(() => {});
+
     disconnectRiderSocket();
-    await clearSession();
-    await clearCachedBranding();
+    try {
+      await clearSession();
+    } catch {
+      // ignore storage failure on sign-out
+    }
+    try {
+      await clearCachedBranding();
+    } catch {
+      // ignore storage failure on sign-out
+    }
     setBrandingState(DEFAULT_BRANDING);
     setUser(null);
     setToken(null);

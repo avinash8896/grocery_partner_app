@@ -208,6 +208,11 @@ export function LoginScreen({ onSuccess }: Props) {
                   onPress={() => {
                     setMode(m);
                     setError('');
+                    if (m !== mode) {
+                      setOtpSent(false);
+                      setOtp('');
+                      setCooldown(0);
+                    }
                   }}
                   style={[styles.modeBtn, active && styles.modeBtnActive]}
                 >
@@ -233,7 +238,7 @@ export function LoginScreen({ onSuccess }: Props) {
             placeholder="10-digit mobile number"
             placeholderTextColor="#94A3B8"
             keyboardType="phone-pad"
-            maxLength={16}
+            maxLength={20}
             style={[styles.input, mode === 'OTP' && otpSent && { backgroundColor: '#E2E8F0' }]}
           />
 

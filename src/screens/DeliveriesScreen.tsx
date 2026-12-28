@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -33,6 +33,8 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [otpOrder, setOtpOrder] = useState<RiderOrder | null>(null);
+  const submittingOtpRef = useRef(false);
+  const advancingRef = useRef(false);
   const [otpValue, setOtpValue] = useState('');
   const [submittingOtp, setSubmittingOtp] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
@@ -63,6 +65,10 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
 
   const toggleOnline = async () => {
     if (!dashboard || togglingOnline) return;
+    if (dashboard.driver.availability === 'ON_DELIVERY') {
+      Alert.alert('Active Delivery', 'Complete your active deliveries before going offline.');
+      return;
+    }
     setTogglingOnline(true);
     const isOnline = dashboard.driver.availability !== 'OFFLINE';
     const next = isOnline ? 'OFFLINE' : 'ONLINE';
@@ -81,6 +87,8 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
   };
 
   const advanceStatus = async (order: RiderOrder, nextStatus: 'PICKED_UP' | 'OUT_FOR_DELIVERY') => {
+    if (advancingRef.current) return;
+    advancingRef.current = true;
     setBusyId(order.id);
     try {
       const res = await apiRequest(`/driver-app/orders/${order.id}/status`, {
@@ -92,15 +100,18 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
     } catch (err: any) {
       Alert.alert('Error', err.message);
     } finally {
+      advancingRef.current = false;
       setBusyId(null);
     }
   };
 
   const verifyOtpAndDeliver = async () => {
-    if (!otpOrder || otpValue.length !== 4) {
+    if (submittingOtpRef.current) return;
+    if (!otpOrder || !/^\d{4}$/.test(otpValue)) {
       Alert.alert('Enter 4-digit OTP', 'Ask the customer for their 4-digit delivery OTP.');
       return;
     }
+    submittingOtpRef.current = true;
     setSubmittingOtp(true);
     try {
       const res = await apiRequest(`/driver-app/orders/${otpOrder.id}/status`, {
@@ -112,8 +123,25 @@ export function DeliveriesScreen({ refreshSignal }: { refreshSignal: number }) {
       Alert.alert('Delivered! 🎉', res.message);
       loadAll(true);
     } catch (err: any) {
-      Alert.alert('Wrong OTP', err.message);
+      const msg = String(err?.message || 'Could not complete delivery.');
+      const lower = msg.toLowerCase();
+      const title = lower.includes('timeout') || lower.includes('network')
+        ? 'Connection Issue'
+        : lower.includes('locked') || lower.includes('too many')
+          ? 'OTP Locked'
+          : lower.includes('not found') || lower.includes('changed')
+            ? 'Order Updated'
+            : lower.includes('otp')
+              ? 'Wrong OTP'
+              : 'Delivery Failed';
+      Alert.alert(title, msg);
+      if (lower.includes('not found') || lower.includes('changed')) {
+        setOtpOrder(null);
+        setOtpValue('');
+        loadAll(true);
+      }
     } finally {
+      submittingOtpRef.current = false;
       setSubmittingOtp(false);
     }
   };
